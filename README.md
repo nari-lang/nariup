@@ -1,0 +1,62 @@
+# nariup
+
+`nariup` is the manager for the [Nari](https://github.com/nari-lang/nari) toolchain.
+
+```bash
+curl -fsSL https://nari-lang.org/install-nariup.sh | sh
+nariup # opens the menu
+```
+
+The initial script installs `nariup` itself (into `~/.nari/bin`, added to PATH)
+everything after that is done through `nariup`.
+
+## Usage
+
+Run `nariup` with no args (or `nariup menu`) for the selection menu
+
+```
+1) Install Nari
+2) Update Nari to latest
+3) Install / update npkg
+4) Status
+5) Update nariup
+6) Uninstall Nari (keeps nariup)
+7) Quit
+```
+
+Non-interactive subcommands:
+
+| Command | Purpose |
+|---|---|
+| `nariup install [--version <tag>] [--with-npkg\|--no-npkg] [--npkg-version <tag>] [--prefix <dir>] [--yes] [--quiet]` | Install Nari (defaults to latest release) |
+| `nariup update [same options]` | Update Nari. npkg is left alone unless `--with-npkg`/`--no-npkg` is given |
+| `nariup status [--prefix <dir>] [--json]` | Report status, non-zero exit code if something is wrong |
+| `nariup uninstall [--prefix <dir>] [--purge] [--yes]` | Remove the toolchain + PATH entries (keeps `nariup` and npkg data. `--purge` removes both) |
+| `nariup self-install [--prefix <dir>]` | Copy the running binary into `<prefix>/bin` and fix `PATH` |
+| `nariup self-update [--version <tag>] [--prefix <dir>] [--check] [--force]` | Download, verify and atomically replace nariup itself. `--check` reports without changing anything |
+| `nariup version` | Print version |
+
+## Building from source
+
+Requires a C++20 compiler, Meson, Ninja, libcurl and zlib
+
+```bash
+# Debian/Ubuntu:
+sudo apt install meson ninja-build libcurl4-openssl-dev zlib1g-dev
+# macOS:
+brew install meson ninja curl zlib
+
+./build.sh                  # debug build in build/debug/
+./build.sh --release        # stripped release build in build/release/
+meson test -C build/release # unit tests (tests/run_tests.cpp)
+```
+
+## Notes
+
+nariup supports Nari v0.5.0 and newer only.
+
+Windows is not in CI yet. It will be soon, but I need to make a proper windows installer for it.
+
+## License
+
+GPL-3.0 (see [LICENSE](LICENSE))
