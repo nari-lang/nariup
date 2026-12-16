@@ -1,5 +1,6 @@
 /build/
 /dist/
+/.venv/
 /nariup
 /nariup.exe
 *.tar.gz

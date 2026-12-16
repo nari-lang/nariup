@@ -17,8 +17,15 @@ endif
 
 inc = include_directories('src')
 
-curl_dep = dependency('libcurl')
-zlib_dep = dependency('zlib')
+if host_machine.system() == 'darwin'
+  # Use Apple's SDK headers and system libraries. Homebrew's curl brings
+  # a large dependency tree and may require source builds on Intel Macs.
+  curl_dep = cpp.find_library('curl')
+  zlib_dep = cpp.find_library('z')
+else
+  curl_dep = dependency('libcurl')
+  zlib_dep = dependency('zlib')
+endif
 
 sources = files(
   'src/platform.cpp',

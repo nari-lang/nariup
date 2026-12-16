@@ -45,13 +45,17 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y meson ninja-build libcurl4-openssl-dev zlib1g-dev
 
-      - name: Install dependencies (macOS)
+      - name: Set up Python (macOS)
         if: matrix.os_label == 'macos'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install build tools (macOS)
+        if: matrix.os_label == 'macos'
+        timeout-minutes: 5
         run: |
-          brew install meson ninja curl zlib
-          {
-            echo "PKG_CONFIG_PATH=$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig"
-          } >> "$GITHUB_ENV"
+          python -m pip install --only-binary=:all: meson ninja
 
       - name: Build (release)
         run: ./build.sh --release

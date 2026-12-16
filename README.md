@@ -43,8 +43,11 @@ Requires a C++20 compiler, Meson, Ninja, libcurl and zlib
 ```bash
 # Debian/Ubuntu:
 sudo apt install meson ninja-build libcurl4-openssl-dev zlib1g-dev
-# macOS:
-brew install meson ninja curl zlib
+# macOS (with Xcode Command Line Tools installed):
+# curl and zlib are provided by Apple's SDK.
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --only-binary=:all: meson ninja
 
 ./build.sh                  # debug build in build/debug/
 ./build.sh --release        # stripped release build in build/release/
