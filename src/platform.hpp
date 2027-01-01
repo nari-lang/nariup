@@ -6,6 +6,7 @@
 inline constexpr const char *kProjectNari = "nari";
 inline constexpr const char *kProjectNpkg = "npkg";
 inline constexpr const char *kProjectUp = "nariup";
+inline constexpr const char *kProjectLlvm = "llvm";
 
 // nariup only supports Nari releases from this version onwards.
 inline constexpr const char *kMinimumNariVersion = "v0.5.0";
@@ -27,6 +28,8 @@ std::string exeSuffix(const std::string &osName);
 std::string archiveExt(const std::string &osName);
 std::string nariAsset(const std::string &version, const Platform &p);
 std::string nariupAsset(const Platform &p);
+std::string llvmAsset(const std::string &version, const Platform &p);
+bool llvmSupported(const Platform &p);
 std::string binaryName(const std::string &osName, const std::string &name);
 
 std::optional<std::string> normalizeVersion(const std::string &v);
@@ -37,6 +40,7 @@ std::optional<std::string> expandPrefix(const std::string &p);
 std::string binDir(const std::string &prefix);
 std::string libDir(const std::string &prefix);
 std::string npkgLibDir(const std::string &prefix);
+std::string llvmDir(const std::string &prefix);
 std::string manifestPath(const std::string &prefix);
 std::string shellBasename();
 bool fileExists(const std::string &path);

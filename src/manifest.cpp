@@ -77,6 +77,9 @@ std::string manifestToJson(const Manifest &m) {
     strField("npkgVersion", m.npkgVersion, true);
     strField("npkgAsset", m.npkgAsset, true);
     strField("npkgSha256", m.npkgSha256, true);
+    strField("llvmVersion", m.llvmVersion, true);
+    strField("llvmAsset", m.llvmAsset, true);
+    strField("llvmSha256", m.llvmSha256, true);
     strField("nariupVersion", m.nariupVersion, !m.pathEntries.empty() || !m.fishSnippet.empty());
     if (!m.pathEntries.empty()) {
         o += "  \"pathEntries\": [";
@@ -376,6 +379,12 @@ bool manifestFromJson(const std::string &text, Manifest &out, std::string &error
                 ok = p.parseString(out.npkgAsset);
             } else if (key == "npkgSha256") {
                 ok = p.parseString(out.npkgSha256);
+            } else if (key == "llvmVersion") {
+                ok = p.parseString(out.llvmVersion);
+            } else if (key == "llvmAsset") {
+                ok = p.parseString(out.llvmAsset);
+            } else if (key == "llvmSha256") {
+                ok = p.parseString(out.llvmSha256);
             } else if (key == "nariupVersion") {
                 ok = p.parseString(out.nariupVersion);
             } else if (key == "fishSnippet") {

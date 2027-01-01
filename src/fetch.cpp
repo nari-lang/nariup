@@ -69,6 +69,10 @@ std::string Fetcher::releaseDownloadURL(const std::string &project, const std::s
 
 namespace {
 
+std::string githubRepoFor(const std::string &project) {
+    return "nari-lang/" + project;
+}
+
 // Maps a dist-server URL to its GitHub equivalent
 std::optional<std::string> githubFallbackURL(const std::string &base, const std::string &url) {
     std::string prefix = base + "/download/";
@@ -87,7 +91,7 @@ std::optional<std::string> githubFallbackURL(const std::string &base, const std:
     if (project.empty() || version.empty() || version == "latest" || asset.empty()) {
         return std::nullopt;
     }
-    return "https://github.com/nari-lang/" + project + "/releases/download/" + version + "/" + asset;
+    return "https://github.com/" + githubRepoFor(project) + "/releases/download/" + version + "/" + asset;
 }
 
 // Extracts the "version" string from a latest.json document:
@@ -229,7 +233,7 @@ bool Fetcher::latestRelease(const std::string &project, std::string &versionOut,
     }
 
     // Fallback: GitHub releases/latest redirect trick.
-    std::string repo = "nari-lang/" + project;
+    std::string repo = githubRepoFor(project);
     std::string ghUrl = "https://github.com/" + repo + "/releases/latest";
     CurlGuard guard;
     if (!performSetup(false, guard.handle, ghUrl, 30)) {

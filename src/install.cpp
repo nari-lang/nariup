@@ -3,6 +3,7 @@
 #include "cli.hpp"
 #include "extract.hpp"
 #include "fetch.hpp"
+#include "llvm.hpp"
 #include "manifest.hpp"
 #include "pathmgr.hpp"
 #include "platform.hpp"
@@ -148,6 +149,13 @@ Choice chooseNpkg(App &app, const CommonOptions &opts) {
     return app.confirm("Install npkg (the Nari package manager)?", Choice::Yes);
 }
 
+Choice chooseLlvm(App &app, const CommonOptions &opts, const Platform &platform) {
+    if (!llvmSupported(platform) || opts.yes || !app.interactive) {
+        return Choice::No;
+    }
+    return app.confirm("Install the LLVM AOT backend (needed for 'naric --aot')?", Choice::Yes);
+}
+
 bool installNpkg(
     App &app, Fetcher &fetcher, const CommonOptions &opts, const std::string &tmpDir, const Platform &platform, std::string &versionOut,
     std::string &assetOut, std::string &shaOut, std::string &error
@@ -227,6 +235,76 @@ bool installNpkg(
     return true;
 }
 
+bool installLlvm(
+    App &app, Fetcher &fetcher, const CommonOptions &opts, const std::string &tmpDir, const Platform &platform, std::string &versionOut,
+    std::string &assetOut, std::string &shaOut, std::string &error
+) {
+    std::string ver;
+    if (!fetcher.resolveVersion(kProjectLlvm, opts.llvm_version, ver, error)) {
+        return false;
+    }
+    std::string asset = llvmAsset(ver, platform);
+    std::string baseUrl = fetcher.releaseDownloadURL(kProjectLlvm, ver, "");
+
+    fs::path archivePath = fs::path(tmpDir) / asset;
+    app.logf("Downloading LLVM {}", ver);
+    ProgressReporter progress{ app };
+    fetcher.progress = &progressTrampoline;
+    fetcher.progressCtx = &progress;
+    bool downloaded = fetcher.download(baseUrl + "/" + asset, archivePath.string(), error);
+    progress.finish();
+    if (!downloaded) {
+        return false;
+    }
+
+    std::string sums;
+    if (!fetcher.downloadBytes(baseUrl + "/" + asset + ".sha256", sums, error)) {
+        error = "could not fetch LLVM checksum: " + error;
+        return false;
+    }
+    std::string expected;
+    if (!parseSha256File(sums, expected, error)) {
+        return false;
+    }
+    std::string actual;
+    if (!sha256File(archivePath.string(), actual, error)) {
+        return false;
+    }
+    if (actual != expected) {
+        error = "LLVM checksum mismatch (expected " + expected + ", got " + actual + ")";
+        return false;
+    }
+    app.logf("LLVM checksum OK");
+
+    fs::path extractDir = fs::path(tmpDir) / "llvm-extract";
+    std::error_code ec;
+    fs::create_directories(extractDir, ec);
+    if (ec) {
+        error = ec.message();
+        return false;
+    }
+    if (!extractArchive(archivePath.string(), extractDir.string(), platform.osName, error)) {
+        return false;
+    }
+
+    fs::path srcDir = extractDir / ("llvm-" + ver + "-" + platform.osName + "-" + platform.arch);
+    fs::path srcLib = srcDir / "lib";
+    if (!fileExists((srcLib / "LLVM-C.dll").string())) {
+        error = "unexpected LLVM archive layout (want lib/LLVM-C.dll)";
+        return false;
+    }
+
+    fs::remove_all(fs::path(llvmDir(opts.prefix)), ec);
+    if (!copyTree(srcLib.string(), llvmDir(opts.prefix), error)) {
+        error = "installing LLVM backend: " + error;
+        return false;
+    }
+    versionOut = ver;
+    assetOut = asset;
+    shaOut = actual;
+    return true;
+}
+
 } // namespace
 
 bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::string &error) {
@@ -236,6 +314,10 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
     }
     Platform platform = *platformOpt;
     std::string platformName = platform.osName + "-" + platform.arch;
+    if (opts.llvm == Choice::Yes && !llvmSupported(platform)) {
+        error = "the LLVM AOT backend is not supported on " + platformName;
+        return false;
+    }
     const bool nariVersionRequested = !opts.nari_version.empty();
     app.logf("Detected platform: {}", platformName);
 
@@ -341,18 +423,18 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
     std::string prevErr;
     bool havePrev = loadManifest(prefix, prev, prevErr);
 
-    Manifest m;
-    m.schemaVersion = kManifestSchemaVersion;
-    m.prefix = prefix;
-    m.platform = platformName;
-    m.nariVersion = ver;
-    m.nariAsset = asset;
-    m.nariSha256 = actual;
-    m.nariInstalledAt = nowUtc();
-    m.nariupVersion = nariup_ver;
+    Manifest manifest;
+    manifest.schemaVersion = kManifestSchemaVersion;
+    manifest.prefix = prefix;
+    manifest.platform = platformName;
+    manifest.nariVersion = ver;
+    manifest.nariAsset = asset;
+    manifest.nariSha256 = actual;
+    manifest.nariInstalledAt = nowUtc();
+    manifest.nariupVersion = nariup_ver;
     if (havePrev) {
-        m.pathEntries = prev.pathEntries;
-        m.fishSnippet = prev.fishSnippet;
+        manifest.pathEntries = prev.pathEntries;
+        manifest.fishSnippet = prev.fishSnippet;
     }
 
     Choice choice = opts.npkg;
@@ -366,9 +448,9 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
         app.logf("Installing npkg");
         std::string nv, nasset, nsha, nerr;
         if (installNpkg(app, fetcher, opts, tmp.path.string(), platform, nv, nasset, nsha, nerr)) {
-            m.npkgVersion = nv;
-            m.npkgAsset = nasset;
-            m.npkgSha256 = nsha;
+            manifest.npkgVersion = nv;
+            manifest.npkgAsset = nasset;
+            manifest.npkgSha256 = nsha;
         } else if (explicitChoice) {
             npkgErr = nerr; // still saved to manifest below
         } else {
@@ -381,24 +463,65 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
             fs::remove_all(fs::path(npkgLibDir(prefix)), rec);
         }
     } else if (havePrev) {
-        m.npkgVersion = prev.npkgVersion;
-        m.npkgAsset = prev.npkgAsset;
-        m.npkgSha256 = prev.npkgSha256;
+        manifest.npkgVersion = prev.npkgVersion;
+        manifest.npkgAsset = prev.npkgAsset;
+        manifest.npkgSha256 = prev.npkgSha256;
+    }
+
+    Choice llvmChoice = opts.llvm;
+    bool explicitLlvm = llvmChoice != Choice::Undecided;
+    if (llvmChoice == Choice::Undecided && mode == InstallMode::Install && !havePrev && llvmSupported(platform)) {
+        llvmChoice = chooseLlvm(app, opts, platform);
+    }
+
+    std::string llvmErr;
+    if (llvmChoice == Choice::Yes) {
+        app.logf("Installing LLVM AOT backend");
+        std::string lv, lasset, lsha, lerr;
+        bool llvmOk = false;
+        if (platform.osName == "linux") {
+            llvmOk = installLinuxLlvm(app, opts, lv, lerr);
+            lasset.clear();
+            lsha.clear();
+        } else {
+            llvmOk = installLlvm(app, fetcher, opts, tmp.path.string(), platform, lv, lasset, lsha, lerr);
+        }
+        if (llvmOk) {
+            manifest.llvmVersion = lv;
+            manifest.llvmAsset = lasset;
+            manifest.llvmSha256 = lsha;
+        } else if (explicitLlvm) {
+            llvmErr = lerr;
+        } else {
+            app.warnf("LLVM backend install failed ({}); continuing without LLVM", lerr);
+        }
+    } else if (llvmChoice == Choice::No) {
+        if (mode == InstallMode::Install || explicitLlvm) {
+            std::error_code rec;
+            fs::remove_all(fs::path(llvmDir(prefix)), rec);
+        }
+    } else if (havePrev) {
+        manifest.llvmVersion = prev.llvmVersion;
+        manifest.llvmAsset = prev.llvmAsset;
+        manifest.llvmSha256 = prev.llvmSha256;
     }
 
     PathResult pathRes = ensurePath(app, prefix);
-    m.pathEntries = mergeStrings(m.pathEntries, pathRes.edited);
+    manifest.pathEntries = mergeStrings(manifest.pathEntries, pathRes.edited);
     if (!pathRes.fish.empty()) {
-        m.fishSnippet = pathRes.fish;
+        manifest.fishSnippet = pathRes.fish;
     }
-    if (!saveManifest(prefix, m, error)) {
+    if (!saveManifest(prefix, manifest, error)) {
         return false;
     }
 
     app.logf("");
     app.logf("{}", app.styled(std::format("Nari {} installed to {}", ver, prefix), App::Style::Green));
-    if (!m.npkgVersion.empty()) {
-        app.logf("npkg {} installed: try 'npkg search <query>' once your shell reloads", m.npkgVersion);
+    if (!manifest.npkgVersion.empty()) {
+        app.logf("npkg {} installed: try 'npkg search <query>' once your shell reloads", manifest.npkgVersion);
+    }
+    if (!manifest.llvmVersion.empty()) {
+        app.logf("LLVM {} AOT backend installed: 'naric --aot' is ready", manifest.llvmVersion);
     }
     if (isWindows(platform.osName)) {
         app.logf("Add {} to your PATH (System Properties > Environment Variables),", binDir(prefix));
@@ -424,6 +547,10 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
         error = npkgErr;
         return false;
     }
+    if (!llvmErr.empty()) {
+        error = llvmErr;
+        return false;
+    }
     return true;
 }
 
@@ -442,19 +569,19 @@ bool installNpkgOnly(App &app, const CommonOptions &opts, std::string &error) {
     if (!installNpkg(app, fetcher, opts, tmp.path.string(), *platformOpt, nv, nasset, nsha, error)) {
         return false;
     }
-    Manifest m;
+    Manifest manifest;
     std::string loadErr;
-    if (!loadManifest(opts.prefix, m, loadErr)) {
-        m = Manifest{};
-        m.prefix = opts.prefix;
-        m.platform = platformOpt->osName + "-" + platformOpt->arch;
+    if (!loadManifest(opts.prefix, manifest, loadErr)) {
+        manifest = Manifest{};
+        manifest.prefix = opts.prefix;
+        manifest.platform = platformOpt->osName + "-" + platformOpt->arch;
     }
-    m.schemaVersion = kManifestSchemaVersion;
-    m.npkgVersion = nv;
-    m.npkgAsset = nasset;
-    m.npkgSha256 = nsha;
-    m.nariupVersion = nariup_ver;
-    return saveManifest(opts.prefix, m, error);
+    manifest.schemaVersion = kManifestSchemaVersion;
+    manifest.npkgVersion = nv;
+    manifest.npkgAsset = nasset;
+    manifest.npkgSha256 = nsha;
+    manifest.nariupVersion = nariup_ver;
+    return saveManifest(opts.prefix, manifest, error);
 }
 
 int cmdInstall(App &app, const std::vector<std::string> &args, bool update) {

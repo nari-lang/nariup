@@ -33,6 +33,7 @@ sources = files(
   'src/checksum.cpp',
   'src/fetch.cpp',
   'src/extract.cpp',
+  'src/llvm.cpp',
   'src/cli.cpp',
   'src/pathmgr.cpp',
   'src/selfinstall.cpp',

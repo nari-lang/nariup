@@ -14,6 +14,8 @@ struct CommonOptions {
     std::string nari_version; // requested Nari tag ("" = latest)
     std::string npkg_version; // requested npkg tag ("" = latest)
     Choice npkg = Choice::Undecided;
+    std::string llvm_version; // requested LLVM backend tag ("" = latest)
+    Choice llvm = Choice::Undecided;
     bool yes = false;
     bool quiet = false;
     bool purge = false;

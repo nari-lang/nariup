@@ -270,6 +270,13 @@ static void testPlatform() {
     EXPECT_EQ_STR(nariAsset("v1.2.3", win), "nari-v1.2.3-windows-arm64.zip");
     EXPECT_EQ_STR(nariupAsset(linux), "nariup-linux-x86_64");
     EXPECT_EQ_STR(nariupAsset(win), "nariup-windows-arm64.exe");
+    EXPECT_EQ_STR(llvmAsset("v20.1.8", linux), "llvm-v20.1.8-linux-x86_64.tar.gz");
+    EXPECT_EQ_STR(llvmAsset("v20.1.8", win), "llvm-v20.1.8-windows-arm64.zip");
+    EXPECT(llvmSupported(linux));
+    EXPECT(llvmSupported(win));
+    Platform mac{ "macos", "arm64" };
+    EXPECT(!llvmSupported(mac));
+    EXPECT_EQ_STR(llvmDir("/tmp/nari"), "/tmp/nari/lib/llvm");
 
     EXPECT(normalizeVersion("1.2.3") == std::optional<std::string>("v1.2.3"));
     EXPECT(normalizeVersion("v1.2.3") == std::optional<std::string>("v1.2.3"));
@@ -301,8 +308,13 @@ static void testCli() {
     std::string err;
     EXPECT(parseFlags({ "--version", "1.2.3", "--prefix=/tmp/x", "--with-npkg", "--quiet=true", "--yes" }, opts, help, err));
     EXPECT(!help && opts.nari_version == "1.2.3" && opts.npkg == Choice::Yes && opts.quiet && opts.yes);
+    EXPECT(parseFlags({ "--with-llvm", "--llvm-version", "20.1.8" }, opts, help, err));
+    EXPECT(opts.llvm == Choice::Yes && opts.llvm_version == "20.1.8");
+    EXPECT(parseFlags({ "--no-llvm", "--llvm-version=20.1.8" }, opts, help, err));
+    EXPECT(opts.llvm == Choice::No && opts.llvm_version == "20.1.8");
     EXPECT(!parseFlags({ "--bogus" }, opts, help, err));
     EXPECT(!parseFlags({ "--version" }, opts, help, err));
+    EXPECT(!parseFlags({ "--llvm-version" }, opts, help, err));
     EXPECT(!parseFlags({ "positional" }, opts, help, err));
     EXPECT(parseFlags({ "--help" }, opts, help, err) && help);
 }
@@ -317,6 +329,9 @@ static void testManifest() {
     m.nariSha256 = std::string(64, 'a');
     m.nariInstalledAt = "2026-01-01T00:00:00Z";
     m.npkgVersion = "v2.0.0";
+    m.llvmVersion = "v20.1.8";
+    m.llvmAsset = "llvm-v20.1.8-linux-x86_64.tar.gz";
+    m.llvmSha256 = std::string(64, 'b');
     m.pathEntries = { (dir / ".bashrc").string(), "/weird \"quoted\" \\path" };
 
     std::string err;
@@ -329,6 +344,9 @@ static void testManifest() {
     EXPECT(loadManifest(dir.string(), loaded, err));
     EXPECT_EQ_STR(loaded.nariVersion, "v1.0.0");
     EXPECT_EQ_STR(loaded.npkgVersion, "v2.0.0");
+    EXPECT_EQ_STR(loaded.llvmVersion, "v20.1.8");
+    EXPECT_EQ_STR(loaded.llvmAsset, m.llvmAsset);
+    EXPECT_EQ_STR(loaded.llvmSha256, m.llvmSha256);
     EXPECT_EQ_STR(loaded.nariSha256, m.nariSha256);
     EXPECT(loaded.pathEntries == m.pathEntries);
 

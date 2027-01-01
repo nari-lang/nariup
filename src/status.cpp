@@ -115,6 +115,9 @@ int cmdStatus(App &app, const std::vector<std::string> &args) {
         if (haveManifest && !manifest.npkgVersion.empty()) {
             o += "  \"npkgVersion\": " + quoted(manifest.npkgVersion) + ",\n";
         }
+        if (haveManifest && !manifest.llvmVersion.empty()) {
+            o += "  \"llvmVersion\": " + quoted(manifest.llvmVersion) + ",\n";
+        }
         o += "  \"binaries\": [\n";
         for (size_t i = 0; i < bins.size(); i++) {
             o += "    {\"name\": " + quoted(bins[i].name) + ", \"path\": " + quoted(bins[i].path) +
@@ -139,6 +142,9 @@ int cmdStatus(App &app, const std::vector<std::string> &args) {
         }
         if (haveManifest && !manifest.npkgVersion.empty()) {
             app.logf("  npkg:      {} (per manifest)", manifest.npkgVersion);
+        }
+        if (haveManifest && !manifest.llvmVersion.empty()) {
+            app.logf("  LLVM:      {} (per manifest)", manifest.llvmVersion);
         }
         for (const Bin &b : bins) {
             if (b.present && b.executable) {

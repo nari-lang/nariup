@@ -15,6 +15,9 @@ CommonOptions defaultOptions() {
     if (const char *v = std::getenv("NPKG_VERSION")) {
         opts.npkg_version = v;
     }
+    if (const char *v = std::getenv("NARI_LLVM_VERSION")) {
+        opts.llvm_version = v;
+    }
     return opts;
 }
 
@@ -38,36 +41,42 @@ bool parseFlags(const std::vector<std::string> &args, CommonOptions &opts, bool 
     opts = defaultOptions();
     help = false;
 
-    auto applyBoolFlag = [](CommonOptions &o, const std::string &name) -> bool {
+    auto applyBoolFlag = [](CommonOptions &opt, const std::string &name) -> bool {
         if (name == "--with-npkg") {
-            o.npkg = Choice::Yes;
+            opt.npkg = Choice::Yes;
         } else if (name == "--no-npkg") {
-            o.npkg = Choice::No;
+            opt.npkg = Choice::No;
+        } else if (name == "--with-llvm") {
+            opt.llvm = Choice::Yes;
+        } else if (name == "--no-llvm") {
+            opt.llvm = Choice::No;
         } else if (name == "--yes" || name == "-y") {
-            o.yes = true;
+            opt.yes = true;
         } else if (name == "--quiet" || name == "-q") {
-            o.quiet = true;
+            opt.quiet = true;
         } else if (name == "--purge") {
-            o.purge = true;
+            opt.purge = true;
         } else if (name == "--json") {
-            o.json = true;
+            opt.json = true;
         } else if (name == "--force") {
-            o.force = true;
+            opt.force = true;
         } else if (name == "--check") {
-            o.check = true;
+            opt.check = true;
         } else {
             return false;
         }
         return true;
     };
-    auto applyValueFlag = [](CommonOptions &o, const std::string &name, const std::string &v) -> bool {
+    auto applyValueFlag = [](CommonOptions &opt, const std::string &name, const std::string &val) -> bool {
         if (name == "--version") {
-            o.nari_version = v;
-            o.version_explicit = true;
+            opt.nari_version = val;
+            opt.version_explicit = true;
         } else if (name == "--npkg-version") {
-            o.npkg_version = v;
+            opt.npkg_version = val;
+        } else if (name == "--llvm-version") {
+            opt.llvm_version = val;
         } else if (name == "--prefix") {
-            o.prefix = v;
+            opt.prefix = val;
         } else {
             return false;
         }
@@ -106,7 +115,7 @@ bool parseFlags(const std::vector<std::string> &args, CommonOptions &opts, bool 
             }
             continue;
         }
-        if (name == "--version" || name == "--npkg-version" || name == "--prefix") {
+        if (name == "--version" || name == "--npkg-version" || name == "--llvm-version" || name == "--prefix") {
             if (!hasValue) {
                 if (i + 1 >= args.size()) {
                     error = "flag " + name + " needs a value";
@@ -135,7 +144,7 @@ const char *general_usage = R"(nariup - Nari installer and manager
 Usage:
   nariup                        Interactive menu (terminal only)
   nariup menu                   Interactive menu
-  nariup install [options]      Install Nari (and optionally npkg)
+  nariup install [options]      Install Nari (optionally npkg and LLVM AOT backend)
   nariup update [options]       Update Nari to the latest release
   nariup status [--json]        Show install status report
   nariup uninstall [options]    Remove the Nari toolchain
@@ -153,7 +162,8 @@ std::string usageFor(const std::string &command) {
 
 Usage:
   nariup install [--version <tag>] [--with-npkg|--no-npkg]
-                 [--npkg-version <tag>] [--prefix <dir>]
+                 [--npkg-version <tag>] [--with-llvm|--no-llvm]
+                 [--llvm-version <tag>] [--prefix <dir>]
                  [--yes] [--quiet]
 
 Options:
@@ -161,8 +171,11 @@ Options:
   --with-npkg           Install the npkg package manager without prompting.
   --no-npkg             Skip npkg without prompting.
   --npkg-version <tag>  Install a specific npkg release (default: latest).
+  --with-llvm           Install the LLVM AOT backend without prompting.
+  --no-llvm             Skip/remove the LLVM AOT backend without prompting.
+  --llvm-version <tag>  Install a specific LLVM backend release (default: latest).
   --prefix <dir>        Install into <dir> instead of $NARI_HOME (~/.nari).
-  --yes                 Do not prompt (npkg prompt defaults to no).
+  --yes                 Do not prompt (optional components default to no).
   --quiet               Suppress non-error output.
 )";
     }
@@ -171,10 +184,11 @@ Options:
 
 Usage:
   nariup update [--version <tag>] [--with-npkg|--no-npkg]
-                [--npkg-version <tag>] [--prefix <dir>]
+                [--npkg-version <tag>] [--with-llvm|--no-llvm]
+                [--llvm-version <tag>] [--prefix <dir>]
                 [--yes] [--quiet]
 
-Like install, but npkg is left untouched unless --with-npkg (reinstall / update it) or --no-npkg (remove it) is given.
+Like install, but npkg and the LLVM backend are left untouched unless --with-npkg/--no-npkg or --with-llvm/--no-llvm is given.
 )";
     }
     if (command == "status") {
@@ -194,7 +208,7 @@ exit status is non-zero when no complete install is found.
 Usage:
   nariup uninstall [--prefix <dir>] [--purge] [--yes] [--quiet]
 
-Removes bin/nari, bin/naric, bin/nari-lsp, bin/npkg, lib/npkg, the
+Removes bin/nari, bin/naric, bin/nari-lsp, bin/npkg, lib/npkg, lib/llvm, the
 manifest and the PATH entries nariup added, but keeps bin/nariup and any npkg package data.
 --purge removes bin/nariup itself and the npkg data directories.
 )";

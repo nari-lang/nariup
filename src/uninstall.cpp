@@ -23,6 +23,9 @@ bool doUninstall(App &app, const CommonOptions &opts, std::string &error) {
     if (fileExists(npkgLibDir(prefix))) {
         targets.push_back(npkgLibDir(prefix));
     }
+    if (fileExists(llvmDir(prefix))) {
+        targets.push_back(llvmDir(prefix));
+    }
     if (fileExists(manifestPath(prefix))) {
         targets.push_back(manifestPath(prefix));
     }

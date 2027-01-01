@@ -197,6 +197,14 @@ std::string nariupAsset(const Platform &p) {
     return "nariup-" + p.osName + "-" + p.arch + exeSuffix(p.osName);
 }
 
+std::string llvmAsset(const std::string &version, const Platform &p) {
+    return "llvm-" + version + "-" + p.osName + "-" + p.arch + "." + archiveExt(p.osName);
+}
+
+bool llvmSupported(const Platform &p) {
+    return p.osName == "linux" || p.osName == "windows";
+}
+
 std::string binaryName(const std::string &osName, const std::string &name) {
     return name + exeSuffix(osName);
 }
@@ -283,6 +291,9 @@ std::string libDir(const std::string &prefix) {
 }
 std::string npkgLibDir(const std::string &prefix) {
     return (fs::path(prefix) / "lib" / "npkg").string();
+}
+std::string llvmDir(const std::string &prefix) {
+    return (fs::path(prefix) / "lib" / "llvm").string();
 }
 std::string manifestPath(const std::string &prefix) {
     return (fs::path(prefix) / "nariup" / "manifest.json").string();

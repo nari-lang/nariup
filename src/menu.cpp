@@ -38,6 +38,14 @@ static void menuInstall(App &app, bool update) {
     } else if (app.confirm("Also install/update npkg?", Choice::No) == Choice::Yes) {
         opts.npkg = Choice::Yes;
     }
+    std::string platErr;
+    if (auto platform = currentPlatform(platErr); platform && llvmSupported(*platform)) {
+        if (!update) {
+            opts.llvm = app.confirm("Install the LLVM AOT backend (needed for 'naric --aot')?", Choice::Yes);
+        } else if (app.confirm("Also install/update the LLVM AOT backend?", Choice::No) == Choice::Yes) {
+            opts.llvm = Choice::Yes;
+        }
+    }
 
     std::string error;
     if (!doInstall(app, opts, update ? InstallMode::Update : InstallMode::Install, error)) {

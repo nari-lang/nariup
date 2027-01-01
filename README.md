@@ -28,8 +28,8 @@ Non-interactive subcommands:
 
 | Command | Purpose |
 |---|---|
-| `nariup install [--version <tag>] [--with-npkg\|--no-npkg] [--npkg-version <tag>] [--prefix <dir>] [--yes] [--quiet]` | Install Nari (defaults to latest release) |
-| `nariup update [same options]` | Update Nari. npkg is left alone unless `--with-npkg`/`--no-npkg` is given |
+| `nariup install [--version <tag>] [--with-npkg\|--no-npkg] [--npkg-version <tag>] [--with-llvm\|--no-llvm] [--llvm-version <tag>] [--prefix <dir>] [--yes] [--quiet]` | Install Nari (defaults to latest release) |
+| `nariup update [same options]` | Update Nari. npkg and LLVM are left alone unless their `--with-*`/`--no-*` flags are given |
 | `nariup status [--prefix <dir>] [--json]` | Report status, non-zero exit code if something is wrong |
 | `nariup uninstall [--prefix <dir>] [--purge] [--yes]` | Remove the toolchain + PATH entries (keeps `nariup` and npkg data. `--purge` removes both) |
 | `nariup self-install [--prefix <dir>]` | Copy the running binary into `<prefix>/bin` and fix `PATH` |
@@ -53,6 +53,18 @@ python -m pip install --only-binary=:all: meson ninja
 ./build.sh --release        # stripped release build in build/release/
 meson test -C build/release # unit tests (tests/run_tests.cpp)
 ```
+
+## LLVM AOT backend
+
+`nariup install --with-llvm` (or the interactive prompt) enables `naric --aot`.
+
+- **Linux:** nariup checks for an installed LLVM 18+ shared library and, if
+  missing, prompts to install your distro's `libLLVM` package using `apt-get`/`dnf`/`yum`/`pacman`/`apk`. 
+  It invokes the installer through `sudo` or `doas` (or directly when running as root).
+- **Windows:** nariup downloads the LLVM runtime archive from the
+  nariup CDN (`llvm-<version>-windows-<arch>.zip`) and extracts into `<prefix>/lib/llvm`.
+  the latest `llvm` release is grabbed, with GitHub Releases as fallback. 
+  `NARI_LLVM_VERSION` sets the default version.
 
 ## Notes
 

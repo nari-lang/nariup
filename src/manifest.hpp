@@ -15,6 +15,9 @@ struct Manifest {
     std::string npkgVersion;
     std::string npkgAsset;
     std::string npkgSha256;
+    std::string llvmVersion;
+    std::string llvmAsset;
+    std::string llvmSha256;
     std::string nariupVersion;
     std::vector<std::string> pathEntries; // rc files nariup edited
     std::string fishSnippet;
