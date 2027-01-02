@@ -276,7 +276,8 @@ static void testPlatform() {
     EXPECT(llvmSupported(linux));
     EXPECT(llvmSupported(win));
     Platform mac{ "macos", "arm64" };
-    EXPECT(!llvmSupported(mac));
+    EXPECT(llvmSupported(mac));
+    EXPECT_EQ_STR(llvmAsset("v20.1.7", mac), "llvm-v20.1.7-macos-arm64.tar.gz");
     EXPECT_EQ_STR(llvmDir("/tmp/nari"), "/tmp/nari/lib/llvm");
 
     EXPECT(normalizeVersion("1.2.3") == std::optional<std::string>("v1.2.3"));

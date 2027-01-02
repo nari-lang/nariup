@@ -68,6 +68,15 @@ meson test -C build/release # unit tests (tests/run_tests.cpp)
   nariup CDN (`llvm-<version>-windows-<arch>.zip`) and extracts into `<prefix>/lib/llvm`.
   the latest `llvm` release is grabbed, with GitHub Releases as fallback. 
   `NARI_LLVM_VERSION` sets the default version.
+- **macOS:** nariup verifies Xcode Command Line Tools and the macOS SDK, then
+  uses an installed LLVM 18+ `libLLVM.dylib` from `NARI_LLVM_DYLIB`, Homebrew,
+  MacPorts, or the system paths. If none is found, it attempts to download the
+  LLVM runtime archive from the nariup CDN
+  (`llvm-<version>-macos-<arch>.tar.gz`, falling back to `v20.1.7`) into
+  `<prefix>/lib/llvm`. The macOS archives are built by the `nari-lang/llvm`
+  `Release` workflow and mirrored to the CDN with `scripts/sync-llvm.sh`. If
+  the archive is unavailable, install Homebrew LLVM or set
+  `NARI_LLVM_DYLIB`.
 
 ## Notes
 

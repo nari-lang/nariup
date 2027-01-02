@@ -289,8 +289,9 @@ bool installLlvm(
 
     fs::path srcDir = extractDir / ("llvm-" + ver + "-" + platform.osName + "-" + platform.arch);
     fs::path srcLib = srcDir / "lib";
-    if (!fileExists((srcLib / "LLVM-C.dll").string())) {
-        error = "unexpected LLVM archive layout (want lib/LLVM-C.dll)";
+    const char *libName = platform.osName == "windows" ? "LLVM-C.dll" : "libLLVM.dylib";
+    if (!fileExists((srcLib / libName).string())) {
+        error = std::string("unexpected LLVM archive layout (want lib/") + libName + ")";
         return false;
     }
 
@@ -506,6 +507,31 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
             llvmOk = installLinuxLlvm(app, opts, lv, lerr);
             lasset.clear();
             lsha.clear();
+        } else if (platform.osName == "macos") {
+            std::string prereqErr;
+            if (!macosAotPrereqsAvailable(prereqErr)) {
+                lerr = prereqErr;
+            } else {
+                std::string systemPath;
+                if (findSystemLlvm(lv, systemPath)) {
+                    app.logf("Using system LLVM {}", systemPath);
+                    llvmOk = true;
+                    lasset.clear();
+                    lsha.clear();
+                } else {
+                    llvmOk = installLlvm(app, fetcher, opts, tmp.path.string(), platform, lv, lasset, lsha, lerr);
+                    const bool missingLatestArchive = lerr.find("HTTP 404") != std::string::npos ||
+                                                      lerr.find("malformed .sha256") != std::string::npos ||
+                                                      lerr.find("does the release exist") != std::string::npos;
+                    if (!llvmOk && opts.llvm_version.empty() && missingLatestArchive) {
+                        app.warnf("latest LLVM release has no macOS archive, trying v20.1.7");
+                        CommonOptions fallbackOpts = opts;
+                        fallbackOpts.llvm_version = "v20.1.7";
+                        lerr.clear();
+                        llvmOk = installLlvm(app, fetcher, fallbackOpts, tmp.path.string(), platform, lv, lasset, lsha, lerr);
+                    }
+                }
+            }
         } else {
             llvmOk = installLlvm(app, fetcher, opts, tmp.path.string(), platform, lv, lasset, lsha, lerr);
         }

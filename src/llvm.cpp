@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -396,7 +396,7 @@ bool detectPackagePlan(PackagePlan &plan, bool needLlvm, bool needMold, bool nee
         planFor("apk", "apk", { "add", "--no-cache" }, "llvm-libs");
         return true;
     }
-    error = "no supported package manager found (apt, dnf, yum, pacman, apk); install LLVM 18+, mold, and CRT files manually";
+    error = "no supported package manager found (apt, dnf, yum, pacman, apk), install LLVM 18+ manually!";
     return false;
 }
 
@@ -423,6 +423,231 @@ int runCommand(const std::vector<std::string> &command) {
         return WEXITSTATUS(status);
     }
     return 1;
+}
+
+} // namespace
+#endif
+
+#ifdef __APPLE__
+namespace {
+
+struct MacLlvm {
+    int major = -1;
+    bool unversioned = false;
+    std::string path;
+};
+
+std::string lowerCopyMac(std::string s) {
+    for (char &c : s) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+int parseLeadingNumberMac(const std::string &s, size_t pos) {
+    if (pos >= s.size() || !std::isdigit(static_cast<unsigned char>(s[pos]))) {
+        return -1;
+    }
+    long value = 0;
+    while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) {
+        value = value * 10 + (s[pos] - '0');
+        if (value > 10000) {
+            break;
+        }
+        ++pos;
+    }
+    return static_cast<int>(value);
+}
+
+int versionFromMacPath(const fs::path &path) {
+    int best = -1;
+    std::error_code ec;
+    fs::path canonical = fs::weakly_canonical(path, ec);
+    std::string rawPaths[2] = { path.string(), ec ? std::string() : canonical.string() };
+    for (const std::string &raw : rawPaths) {
+        if (raw.empty()) {
+            continue;
+        }
+        std::vector<std::string> parts;
+        for (const fs::path &part : fs::path(raw)) {
+            parts.push_back(lowerCopyMac(part.string()));
+        }
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const std::string &part = parts[i];
+            if (part.rfind("llvm@", 0) == 0 || part.rfind("llvm-", 0) == 0) {
+                best = std::max(best, parseLeadingNumberMac(part, 5));
+            } else if (part == "llvm" && i + 1 < parts.size()) {
+                const int major = parseLeadingNumberMac(parts[i + 1], 0);
+                if (major >= 0) {
+                    best = std::max(best, major);
+                }
+            }
+        }
+        if (!parts.empty()) {
+            const std::string &name = parts.back();
+            if (name.rfind("libllvm-", 0) == 0 || name.rfind("libllvm.", 0) == 0) {
+                best = std::max(best, parseLeadingNumberMac(name, 8));
+            }
+        }
+    }
+    return best;
+}
+
+bool isLlvmDylib(const std::string &name) {
+    const std::string lower = lowerCopyMac(name);
+    return lower.rfind("libllvm", 0) == 0 && lower.find(".dylib") != std::string::npos;
+}
+
+void scanMacLlvmDirectory(const fs::path &dir, MacLlvm &best) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return;
+    }
+    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+    const fs::directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        const fs::directory_entry &entry = *it;
+        if (!isLlvmDylib(entry.path().filename().string())) {
+            continue;
+        }
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc)) {
+            continue;
+        }
+        const int version = versionFromMacPath(entry.path());
+        if (version < 0) {
+            if (!best.unversioned || best.major < 0) {
+                best.unversioned = true;
+                best.path = entry.path().string();
+            }
+            continue;
+        }
+        if (version > best.major) {
+            best.major = version;
+            best.path = entry.path().string();
+        }
+    }
+}
+
+void scanMacLlvmSubdirs(const fs::path &root, const std::string &prefix, const std::string &tail, MacLlvm &best) {
+    std::error_code ec;
+    if (!fs::is_directory(root, ec)) {
+        return;
+    }
+    fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+    const fs::directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code dirEc;
+        if (!it->is_directory(dirEc)) {
+            continue;
+        }
+        const std::string name = lowerCopyMac(it->path().filename().string());
+        if (name.rfind(prefix, 0) != 0) {
+            continue;
+        }
+        scanMacLlvmDirectory(it->path() / tail, best);
+    }
+}
+
+MacLlvm scanMacSystemLlvm() {
+    MacLlvm best;
+    for (const char *dir : {
+             "/opt/homebrew/opt/llvm/lib",
+             "/opt/homebrew/lib",
+             "/usr/local/opt/llvm/lib",
+             "/usr/local/lib",
+             "/opt/local/lib",
+             "/usr/lib",
+             "/Library/Developer/CommandLineTools/usr/lib",
+             "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib",
+         }) {
+        scanMacLlvmDirectory(dir, best);
+    }
+    scanMacLlvmSubdirs("/opt/homebrew/opt", "llvm", "lib", best);
+    scanMacLlvmSubdirs("/usr/local/opt", "llvm", "lib", best);
+    scanMacLlvmSubdirs("/opt/local/libexec", "llvm", "lib", best);
+    for (const char *rootName : { "/opt/homebrew/Cellar", "/usr/local/Cellar" }) {
+        const fs::path root(rootName);
+        std::error_code ec;
+        if (!fs::is_directory(root, ec)) {
+            continue;
+        }
+        fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+        const fs::directory_iterator end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code dirEc;
+            if (!it->is_directory(dirEc)) {
+                continue;
+            }
+            const std::string name = lowerCopyMac(it->path().filename().string());
+            if (name.rfind("llvm", 0) != 0) {
+                continue;
+            }
+            std::error_code verEc;
+            fs::directory_iterator vit(it->path(), fs::directory_options::skip_permission_denied, verEc);
+            const fs::directory_iterator vend;
+            for (; !verEc && vit != vend; vit.increment(verEc)) {
+                std::error_code entryEc;
+                if (!vit->is_directory(entryEc)) {
+                    continue;
+                }
+                scanMacLlvmDirectory(vit->path() / "lib", best);
+            }
+        }
+    }
+    return best;
+}
+
+std::string captureMacCommand(const std::string &command) {
+    FILE *pipe = ::popen(command.c_str(), "r");
+    if (!pipe) {
+        return {};
+    }
+    std::string out;
+    char buffer[4096];
+    while (std::fgets(buffer, sizeof(buffer), pipe)) {
+        out += buffer;
+    }
+    const int rc = ::pclose(pipe);
+    if (rc != 0) {
+        return {};
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ' || out.back() == '\t')) {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool findMacSdkRoot(std::string &sdkRoot, std::string &error) {
+    if (const char *env = std::getenv("NARI_AOT_SDKROOT")) {
+        if (*env) {
+            std::error_code ec;
+            if (fs::is_directory(env, ec)) {
+                sdkRoot = env;
+                return true;
+            }
+        }
+    }
+    if (::access("/usr/bin/xcrun", X_OK) == 0) {
+        std::string out = captureMacCommand("/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null");
+        std::error_code ec;
+        if (!out.empty() && fs::is_directory(out, ec)) {
+            sdkRoot = out;
+            return true;
+        }
+    }
+    for (const char *candidate : {
+             "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+             "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+         }) {
+        std::error_code ec;
+        if (fs::is_directory(candidate, ec)) {
+            sdkRoot = candidate;
+            return true;
+        }
+    }
+    error = "macOS SDK not found (install Xcode Command Line Tools with 'xcode-select --install')";
+    return false;
 }
 
 } // namespace
@@ -487,11 +712,50 @@ bool findSystemLlvm(std::string &versionOut, std::string &pathOut) {
         pathOut = found.path;
         return true;
     }
+#elif defined(__APPLE__)
+    if (const char *env = std::getenv("NARI_LLVM_DYLIB")) {
+        if (*env) {
+            std::error_code ec;
+            if (fs::is_regular_file(env, ec)) {
+                versionOut = "system";
+                pathOut = env;
+                return true;
+            }
+        }
+    }
+    const MacLlvm found = scanMacSystemLlvm();
+    if (found.major >= 18) {
+        versionOut = "v" + std::to_string(found.major);
+        pathOut = found.path;
+        return true;
+    }
+    if (found.unversioned && found.major < 0) {
+        versionOut = "system";
+        pathOut = found.path;
+        return true;
+    }
 #else
     (void)versionOut;
     (void)pathOut;
 #endif
     return false;
+}
+
+bool macosAotPrereqsAvailable(std::string &error) {
+#ifdef __APPLE__
+    if (::access("/usr/bin/ld", X_OK) != 0) {
+        error = "macOS AOT linking needs Xcode Command Line Tools (run 'xcode-select --install')";
+        return false;
+    }
+    std::string sdkRoot;
+    if (!findMacSdkRoot(sdkRoot, error)) {
+        return false;
+    }
+    return true;
+#else
+    (void)error;
+    return true;
+#endif
 }
 
 bool installLinuxLlvm(App &app, const CommonOptions &opts, std::string &versionOut, std::string &error) {

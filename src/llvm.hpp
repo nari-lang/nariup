@@ -6,8 +6,11 @@
 #include <string>
 #include <vector>
 
-// Detect an installed LLVM 18+ shared library on Linux.
+// Detect an installed LLVM 18+ shared library on Linux or macOS.
 bool findSystemLlvm(std::string &versionOut, std::string &pathOut);
+
+// Verify the macOS SDK and linker are available for AOT linking.
+bool macosAotPrereqsAvailable(std::string &error);
 
 // Build the distro package list for the missing Linux AOT prerequisites.
 std::vector<std::string> linuxAotPackages(

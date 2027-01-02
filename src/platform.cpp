@@ -202,7 +202,7 @@ std::string llvmAsset(const std::string &version, const Platform &p) {
 }
 
 bool llvmSupported(const Platform &p) {
-    return p.osName == "linux" || p.osName == "windows";
+    return p.osName == "linux" || p.osName == "windows" || p.osName == "macos";
 }
 
 std::string binaryName(const std::string &osName, const std::string &name) {
