@@ -58,9 +58,12 @@ meson test -C build/release # unit tests (tests/run_tests.cpp)
 
 `nariup install --with-llvm` (or the interactive prompt) enables `naric --aot`.
 
-- **Linux:** nariup checks for an installed LLVM 18+ shared library and, if
-  missing, prompts to install your distro's `libLLVM` package using `apt-get`/`dnf`/`yum`/`pacman`/`apk`. 
-  It invokes the installer through `sudo` or `doas` (or directly when running as root).
+- **Linux:** nariup checks for an installed LLVM 18+ shared library, the
+  `mold` linker, `LLVMgold.so` linker plugin, and C runtime startup objects.
+  Missing prerequisites are installed through `apt-get`/`dnf`/`yum`/`pacman`/`apk`
+  (`libLLVM`, `mold`, linker tools, and the distro's gcc/libc development
+  packages). It invokes the installer through `sudo` or `doas` (or directly
+  when running as root).
 - **Windows:** nariup downloads the LLVM runtime archive from the
   nariup CDN (`llvm-<version>-windows-<arch>.zip`) and extracts into `<prefix>/lib/llvm`.
   the latest `llvm` release is grabbed, with GitHub Releases as fallback. 

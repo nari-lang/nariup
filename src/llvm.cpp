@@ -26,7 +26,7 @@ struct SystemLlvm {
 
 struct PackagePlan {
     std::string manager;
-    std::string package;
+    std::vector<std::string> packages;
     std::vector<std::string> command;
 };
 
@@ -216,6 +216,127 @@ std::string newestAptLibllvmPackage() {
     return best;
 }
 
+std::string findSystemMold() {
+    for (const char *name : { "ld.mold", "mold" }) {
+        if (std::string found = findCommand(name); !found.empty()) {
+            return found;
+        }
+    }
+    for (const char *path : { "/usr/bin/ld.mold", "/usr/bin/mold", "/usr/local/bin/mold" }) {
+        if (::access(path, X_OK) == 0) {
+            return path;
+        }
+    }
+    return {};
+}
+
+bool hasCrtFiles(const fs::path &dir) {
+    for (const char *name : { "crt1.o", "crti.o", "crtn.o" }) {
+        if (::access((dir / name).string().c_str(), R_OK) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool hasGccCrtFiles(const fs::path &dir) {
+    return ::access((dir / "crtbegin.o").string().c_str(), R_OK) == 0 && ::access((dir / "crtend.o").string().c_str(), R_OK) == 0;
+}
+
+bool findSystemCrt() {
+    for (const char *rootName : { "/usr/lib", "/lib", "/usr/lib64", "/lib64", "/usr/local/lib" }) {
+        const fs::path root(rootName);
+        if (hasCrtFiles(root)) {
+            return true;
+        }
+        std::error_code ec;
+        fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+        const fs::directory_iterator end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code dirEc;
+            if (it->is_directory(dirEc) && hasCrtFiles(it->path())) {
+                return true;
+            }
+        }
+    }
+    for (const char *rootName : { "/usr/lib/gcc", "/usr/lib64/gcc", "/usr/lib/gcc-cross", "/usr/local/lib/gcc" }) {
+        const fs::path root(rootName);
+        std::error_code ec;
+        if (!fs::is_directory(root, ec)) {
+            continue;
+        }
+        fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+        const fs::recursive_directory_iterator end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code fileEc;
+            if (it->is_regular_file(fileEc) && it->path().filename() == "crtbegin.o" && hasGccCrtFiles(it->path().parent_path())) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void scanLlvmGoldDirectory(const fs::path &dir, std::string &out) {
+    if (!out.empty()) {
+        return;
+    }
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return;
+    }
+    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+    const fs::directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code fileEc;
+        if (!it->is_regular_file(fileEc)) {
+            continue;
+        }
+        const std::string name = lowerCopy(it->path().filename().string());
+        if (name.rfind("llvmgold", 0) == 0 && name.find(".so") != std::string::npos) {
+            out = it->path().string();
+            return;
+        }
+    }
+}
+
+std::string findSystemLlvmGold() {
+    std::string found;
+    for (const char *dir : { "/usr/lib", "/usr/lib64", "/usr/local/lib", "/usr/lib/bfd-plugins", "/usr/lib64/bfd-plugins" }) {
+        scanLlvmGoldDirectory(dir, found);
+    }
+    for (const char *rootName : { "/usr/lib", "/usr/lib64" }) {
+        const fs::path root(rootName);
+        std::error_code ec;
+        if (!fs::is_directory(root, ec)) {
+            continue;
+        }
+        fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+        const fs::directory_iterator end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code dirEc;
+            if (!it->is_directory(dirEc)) {
+                continue;
+            }
+            if (lowerCopy(it->path().filename().string()).rfind("llvm-", 0) == 0) {
+                scanLlvmGoldDirectory(it->path() / "lib", found);
+            }
+        }
+    }
+    return found;
+}
+
+std::string joinWords(const std::vector<std::string> &words) {
+    std::string out;
+    for (size_t i = 0; i < words.size(); ++i) {
+        if (i) {
+            out += " ";
+        }
+        out += words[i];
+    }
+    return out;
+}
+
 std::string privilegePrefix(std::string &error) {
     if (::geteuid() == 0) {
         return {};
@@ -226,48 +347,56 @@ std::string privilegePrefix(std::string &error) {
     if (!findCommand("doas").empty()) {
         return "doas";
     }
-    error = "installing LLVM requires root, sudo, or doas";
+    error = "installing AOT prerequisites requires root, sudo, or doas";
     return {};
 }
 
-bool detectPackagePlan(PackagePlan &plan, std::string &error) {
+bool detectPackagePlan(PackagePlan &plan, bool needLlvm, bool needMold, bool needCrt, bool needGold, int llvmMajor, std::string &error) {
     const std::string aptGet = findCommand("apt-get");
     const std::string aptCache = findCommand("apt-cache");
-    if (!aptGet.empty() && !aptCache.empty()) {
+    if (!aptGet.empty() && (!needLlvm || !aptCache.empty())) {
         plan.manager = "apt-get";
-        plan.package = newestAptLibllvmPackage();
-        if (plan.package.empty()) {
-            error = "no libllvm18+ package is available via apt";
+        std::string llvmPackage;
+        if (needLlvm) {
+            llvmPackage = newestAptLibllvmPackage();
+            if (llvmPackage.empty()) {
+                error = "no libllvm18+ package is available via apt";
+                return false;
+            }
+        }
+        plan.packages = linuxAotPackages(plan.manager, llvmPackage, llvmMajor, needLlvm, needMold, needCrt, needGold);
+        if (plan.packages.empty()) {
+            error = "no missing AOT prerequisite package could be selected via apt";
             return false;
         }
-        plan.command = { aptGet, "install", "-y", "--no-install-recommends", plan.package };
+        plan.command = { aptGet, "install", "-y", "--no-install-recommends" };
+        plan.command.insert(plan.command.end(), plan.packages.begin(), plan.packages.end());
         return true;
     }
+    auto planFor = [&](const char *managerName, const char *exe, std::initializer_list<const char *> args, const char *llvmPackage) {
+        plan.manager = managerName;
+        plan.packages = linuxAotPackages(plan.manager, llvmPackage, llvmMajor, needLlvm, needMold, needCrt, needGold);
+        plan.command = { findCommand(exe) };
+        plan.command.insert(plan.command.end(), args.begin(), args.end());
+        plan.command.insert(plan.command.end(), plan.packages.begin(), plan.packages.end());
+    };
     if (!findCommand("dnf").empty()) {
-        plan.manager = "dnf";
-        plan.package = "llvm-libs";
-        plan.command = { findCommand("dnf"), "install", "-y", plan.package };
+        planFor("dnf", "dnf", { "install", "-y" }, "llvm-libs");
         return true;
     }
     if (!findCommand("yum").empty()) {
-        plan.manager = "yum";
-        plan.package = "llvm-libs";
-        plan.command = { findCommand("yum"), "install", "-y", plan.package };
+        planFor("yum", "yum", { "install", "-y" }, "llvm-libs");
         return true;
     }
     if (!findCommand("pacman").empty()) {
-        plan.manager = "pacman";
-        plan.package = "llvm-libs";
-        plan.command = { findCommand("pacman"), "-S", "--needed", "--noconfirm", plan.package };
+        planFor("pacman", "pacman", { "-S", "--needed", "--noconfirm" }, "llvm-libs");
         return true;
     }
     if (!findCommand("apk").empty()) {
-        plan.manager = "apk";
-        plan.package = "llvm-libs";
-        plan.command = { findCommand("apk"), "add", "--no-cache", plan.package };
+        planFor("apk", "apk", { "add", "--no-cache" }, "llvm-libs");
         return true;
     }
-    error = "no supported package manager found (apt, dnf, yum, pacman, apk); install LLVM 18+ manually";
+    error = "no supported package manager found (apt, dnf, yum, pacman, apk); install LLVM 18+, mold, and CRT files manually";
     return false;
 }
 
@@ -299,6 +428,52 @@ int runCommand(const std::vector<std::string> &command) {
 } // namespace
 #endif
 
+std::vector<std::string> linuxAotPackages(
+    const std::string &manager, const std::string &llvmPackage, int llvmMajor, bool needLlvm, bool needMold, bool needCrt, bool needGold
+) {
+    std::vector<std::string> packages;
+    if (needLlvm && !llvmPackage.empty()) {
+        packages.push_back(llvmPackage);
+    }
+    if (needMold) {
+        packages.push_back("mold");
+    }
+    if (needCrt) {
+        if (manager == "apt-get") {
+            packages.push_back("gcc");
+            packages.push_back("libc6-dev");
+        } else if (manager == "dnf" || manager == "yum") {
+            packages.push_back("gcc");
+            packages.push_back("glibc-devel");
+        } else if (manager == "pacman") {
+            packages.push_back("gcc");
+        } else if (manager == "apk") {
+            packages.push_back("gcc");
+            packages.push_back("musl-dev");
+        }
+    }
+    if (needGold && manager == "apt-get") {
+        int major = llvmMajor;
+        if (major < 0 && llvmPackage.rfind("libllvm", 0) == 0) {
+            size_t pos = 7;
+            while (pos < llvmPackage.size() && std::isdigit(static_cast<unsigned char>(llvmPackage[pos]))) {
+                if (major < 0) {
+                    major = 0;
+                }
+                major = major * 10 + (llvmPackage[pos] - '0');
+                ++pos;
+            }
+            if (pos == 7) {
+                major = -1;
+            }
+        }
+        if (major >= 0) {
+            packages.push_back("llvm-" + std::to_string(major) + "-linker-tools");
+        }
+    }
+    return packages;
+}
+
 bool findSystemLlvm(std::string &versionOut, std::string &pathOut) {
 #ifdef __linux__
     const SystemLlvm found = scanSystemLlvm();
@@ -322,13 +497,27 @@ bool findSystemLlvm(std::string &versionOut, std::string &pathOut) {
 bool installLinuxLlvm(App &app, const CommonOptions &opts, std::string &versionOut, std::string &error) {
 #ifdef __linux__
     std::string path;
-    if (findSystemLlvm(versionOut, path)) {
+    const bool haveLlvm = findSystemLlvm(versionOut, path);
+    const std::string moldPath = findSystemMold();
+    const bool haveMold = !moldPath.empty();
+    const bool haveCrt = findSystemCrt();
+    const std::string goldPath = findSystemLlvmGold();
+    const bool haveGold = !goldPath.empty();
+    const int llvmMajor = haveLlvm && versionOut.size() > 1 && versionOut[0] == 'v' ? parseLeadingNumber(versionOut, 1) : -1;
+    if (haveLlvm && haveMold && haveCrt && haveGold) {
         app.logf("Using system LLVM {}", path);
+        app.logf("Using system AOT linker {}", moldPath);
         return true;
+    }
+    if (haveLlvm) {
+        app.logf("Using system LLVM {}", path);
+    }
+    if (haveMold) {
+        app.logf("Using system AOT linker {}", moldPath);
     }
 
     PackagePlan plan;
-    if (!detectPackagePlan(plan, error)) {
+    if (!detectPackagePlan(plan, !haveLlvm, !haveMold, !haveCrt, !haveGold, llvmMajor, error)) {
         return false;
     }
     const std::string elevation = privilegePrefix(error);
@@ -338,25 +527,40 @@ bool installLinuxLlvm(App &app, const CommonOptions &opts, std::string &versionO
         return false;
     }
 
+    const std::string packageList = joinWords(plan.packages);
     const std::string display = joinCommand(plan.command);
     if (app.interactive && !opts.yes) {
-        if (app.confirm("No LLVM found. Install " + plan.package + " using '" + display + "'?", Choice::Yes) != Choice::Yes) {
-            error = "LLVM installation declined";
+        if (app.confirm("Missing AOT prerequisites (" + packageList + "). Install using '" + display + "'?", Choice::Yes) != Choice::Yes) {
+            error = "AOT prerequisite installation declined";
             return false;
         }
     } else {
-        app.logf("Installing LLVM: {}", display);
+        app.logf("Installing AOT prerequisites: {}", display);
     }
     const int rc = runCommand(plan.command);
     if (rc != 0) {
-        error = "LLVM package installation failed (exit code " + std::to_string(rc) + ")";
+        error = "AOT prerequisite package installation failed (exit code " + std::to_string(rc) + ")";
         return false;
     }
     if (!findSystemLlvm(versionOut, path)) {
-        error = "LLVM package installed, but no compatible LLVM 18+ shared library was found";
+        error = "AOT prerequisite packages installed, but no compatible LLVM 18+ shared library was found";
+        return false;
+    }
+    const std::string newMold = findSystemMold();
+    if (newMold.empty()) {
+        error = "AOT prerequisite packages installed, but mold was not found";
+        return false;
+    }
+    if (!findSystemCrt()) {
+        error = "AOT prerequisite packages installed, but C runtime startup objects were not found";
+        return false;
+    }
+    if (findSystemLlvmGold().empty()) {
+        error = "AOT prerequisite packages installed, but LLVMgold.so was not found (install LLVM linker tools or use lld)";
         return false;
     }
     app.logf("Installed system LLVM {}", path);
+    app.logf("AOT linker {}", newMold);
     return true;
 #else
     (void)app;

@@ -5,6 +5,7 @@
 #include "cli.hpp"
 #include "extract.hpp"
 #include "fetch.hpp"
+#include "llvm.hpp"
 #include "manifest.hpp"
 #include "platform.hpp"
 #include "selfinstall.hpp"
@@ -302,6 +303,24 @@ static void testPlatform() {
     EXPECT(def && *def == (home / ".nari").string());
 }
 
+static void testLinuxAotPackages() {
+    auto aptAll = linuxAotPackages("apt-get", "libllvm18", 18, true, true, true, true);
+    EXPECT(aptAll == std::vector<std::string>({ "libllvm18", "mold", "gcc", "libc6-dev", "llvm-18-linker-tools" }));
+    auto aptMold = linuxAotPackages("apt-get", "libllvm18", 18, false, true, false, false);
+    EXPECT(aptMold == std::vector<std::string>({ "mold" }));
+    auto aptGold = linuxAotPackages("apt-get", "", -1, false, false, false, true);
+    EXPECT(aptGold.empty());
+    auto aptGoldFromPkg = linuxAotPackages("apt-get", "libllvm20", -1, true, false, false, true);
+    EXPECT(aptGoldFromPkg == std::vector<std::string>({ "libllvm20", "llvm-20-linker-tools" }));
+    auto dnfCrt = linuxAotPackages("dnf", "llvm-libs", -1, false, false, true, false);
+    EXPECT(dnfCrt == std::vector<std::string>({ "gcc", "glibc-devel" }));
+    auto pacAll = linuxAotPackages("pacman", "llvm-libs", -1, true, true, true, false);
+    EXPECT(pacAll == std::vector<std::string>({ "llvm-libs", "mold", "gcc" }));
+    auto apkAll = linuxAotPackages("apk", "llvm-libs", -1, true, true, true, false);
+    EXPECT(apkAll == std::vector<std::string>({ "llvm-libs", "mold", "gcc", "musl-dev" }));
+    EXPECT(linuxAotPackages("unknown", "libllvm18", -1, false, false, false, false).empty());
+}
+
 static void testCli() {
     CommonOptions opts;
     bool help = false;
@@ -481,6 +500,7 @@ int main() {
     testSha256();
     testChecksumParsing();
     testPlatform();
+    testLinuxAotPackages();
     testCli();
     testManifest();
     testExtractTar();
