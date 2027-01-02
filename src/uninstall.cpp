@@ -26,6 +26,21 @@ bool doUninstall(App &app, const CommonOptions &opts, std::string &error) {
     if (fileExists(llvmDir(prefix))) {
         targets.push_back(llvmDir(prefix));
     }
+    {
+        std::error_code dirEc;
+        const fs::path libRoot(libDir(prefix));
+        if (fs::is_directory(libRoot, dirEc)) {
+            for (const auto &entry : fs::directory_iterator(libRoot, dirEc)) {
+                if (dirEc) {
+                    break;
+                }
+                std::error_code fileEc;
+                if (entry.is_regular_file(fileEc)) {
+                    targets.push_back(entry.path().string());
+                }
+            }
+        }
+    }
     if (fileExists(manifestPath(prefix))) {
         targets.push_back(manifestPath(prefix));
     }

@@ -419,6 +419,29 @@ bool doInstall(App &app, const CommonOptions &opts, InstallMode mode, std::strin
         }
     }
 
+    fs::path srcLib = srcDir / "lib";
+    std::error_code libEc;
+    if (fs::is_directory(srcLib, libEc)) {
+        std::error_code rec;
+        fs::path destLib(libDir(prefix));
+        if (fs::is_directory(destLib, rec)) {
+            for (const auto &entry : fs::directory_iterator(destLib, rec)) {
+                if (rec) {
+                    break;
+                }
+                std::error_code fileEc;
+                const std::string ext = entry.path().extension().string();
+                if (entry.is_regular_file(fileEc) && (ext == ".a" || ext == ".lib")) {
+                    fs::remove(entry.path(), rec);
+                }
+            }
+        }
+        if (!copyTree(srcLib.string(), destLib.string(), error)) {
+            error = "installing AOT runtime archives: " + error;
+            return false;
+        }
+    }
+
     Manifest prev;
     std::string prevErr;
     bool havePrev = loadManifest(prefix, prev, prevErr);
